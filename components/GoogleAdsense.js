@@ -39,12 +39,10 @@ function requestAd(ads) {
 // 获取节点或其子节点中包含 adsbygoogle 类的节点
 function getNodesWithAdsByGoogleClass(node) {
   const adsNodes = []
+
   // 检查节点及其子节点是否包含 adsbygoogle 类
   function checkNodeForAds(node) {
-    if (
-      node.nodeType === Node.ELEMENT_NODE &&
-      node.classList.contains('adsbygoogle')
-    ) {
+    if (node.tagName === 'INS' && node.classList.contains('adsbygoogle')) {
       adsNodes.push(node)
     } else {
       // 递归检查子节点
@@ -53,53 +51,75 @@ function getNodesWithAdsByGoogleClass(node) {
       }
     }
   }
+
   checkNodeForAds(node)
   return adsNodes
 }
+
+let adsenseObserver = null
+let adsenseInitTimer = null
 
 /**
  * 初始化谷歌广告
  * @returns
  */
-export const initGoogleAdsense = async ADSENSE_GOOGLE_ID => {
+export const initGoogleAdsense = ADSENSE_GOOGLE_ID => {
   console.log('Load Adsense')
-  loadExternalResource(
-    `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_GOOGLE_ID}`,
-    'js'
-  ).then(url => {
-    setTimeout(() => {
-      // 页面加载完成后加载一次广告
-      const ads = document.getElementsByClassName('adsbygoogle')
-      if (window.adsbygoogle && ads.length > 0) {
-        requestAd(Array.from(ads))
+  Promise.resolve(
+    loadExternalResource(
+      `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_GOOGLE_ID}`,
+      'js'
+    )
+  )
+    .then(() => {
+      if (adsenseInitTimer) {
+        clearTimeout(adsenseInitTimer)
       }
+      adsenseInitTimer = setTimeout(() => {
+        adsenseInitTimer = null
+        // 页面加载完成后加载一次广告
+        const ads = document.querySelectorAll('ins.adsbygoogle')
+        if (window.adsbygoogle && ads.length > 0) {
+          requestAd(Array.from(ads))
+        }
 
-      // 创建一个 MutationObserver 实例，监听页面上新出现的广告单元
-      const observer = new MutationObserver(mutations => {
-        mutations.forEach(mutation => {
-          // 检查每个添加到DOM中的节点
-          mutation.addedNodes.forEach(node => {
-            // 如果节点是adsbygoogle元素，则请求广告
-            if (node.nodeType === Node.ELEMENT_NODE) {
-              const adsNodes = getNodesWithAdsByGoogleClass(node)
-              if (adsNodes.length > 0) {
-                requestAd(adsNodes)
+        // 清理旧的 MutationObserver，避免路由切换后重复挂载多个监听器
+        if (adsenseObserver) {
+          adsenseObserver.disconnect()
+          adsenseObserver = null
+        }
+
+        // 创建一个 MutationObserver 实例，监听页面上新出现的广告单元
+        adsenseObserver = new MutationObserver(mutations => {
+          mutations.forEach(mutation => {
+            // 检查每个添加到DOM中的节点
+            mutation.addedNodes.forEach(node => {
+              // 如果节点是adsbygoogle元素，则请求广告
+              if (node.nodeType === Node.ELEMENT_NODE) {
+                const adsNodes = getNodesWithAdsByGoogleClass(node)
+                if (adsNodes.length > 0) {
+                  requestAd(adsNodes)
+                }
               }
-            }
+            })
           })
         })
-      })
 
-      // 配置 MutationObserver 监听特定类型的 DOM 变化
-      const observerConfig = {
-        childList: true, // 观察目标子节点的变化
-        subtree: true // 包括目标节点的所有后代节点
-      }
+        // 配置 MutationObserver 监听特定类型的 DOM 变化
+        const observerConfig = {
+          childList: true, // 观察目标子节点的变化
+          subtree: true // 包括目标节点的所有后代节点
+        }
 
-      // 启动 MutationObserver
-      observer.observe(document.body, observerConfig)
-    }, 100)
-  })
+        // 启动 MutationObserver
+        adsenseObserver.observe(
+          document.querySelector('#article-wrapper #notion-article') ||
+            document.body,
+          observerConfig
+        )
+      }, 100)
+    })
+    .catch(() => {})
 }
 
 /**
@@ -111,6 +131,12 @@ export const initGoogleAdsense = async ADSENSE_GOOGLE_ID => {
 const AdSlot = ({ type = 'show' }) => {
   const ADSENSE_GOOGLE_ID = siteConfig('ADSENSE_GOOGLE_ID')
   const ADSENSE_GOOGLE_TEST = siteConfig('ADSENSE_GOOGLE_TEST')
+  // ponytail: coarse ad slots; tune per slot if fill sizes differ.
+  const reservedAdStyle = {
+    display: 'block',
+    textAlign: 'center',
+    minHeight: type === 'flow' || type === 'native' ? '180px' : '90px'
+  }
   if (!ADSENSE_GOOGLE_ID) {
     return null
   }
@@ -119,7 +145,7 @@ const AdSlot = ({ type = 'show' }) => {
     return (
       <ins
         className='adsbygoogle'
-        style={{ display: 'block', textAlign: 'center' }}
+        style={reservedAdStyle}
         data-ad-layout='in-article'
         data-ad-format='fluid'
         data-adtest={ADSENSE_GOOGLE_TEST ? 'on' : 'off'}
@@ -135,7 +161,7 @@ const AdSlot = ({ type = 'show' }) => {
         className='adsbygoogle'
         data-ad-format='fluid'
         data-ad-layout-key='-5j+cz+30-f7+bf'
-        style={{ display: 'block' }}
+        style={reservedAdStyle}
         data-adtest={ADSENSE_GOOGLE_TEST ? 'on' : 'off'}
         data-ad-client={ADSENSE_GOOGLE_ID}
         data-ad-slot={siteConfig('ADSENSE_GOOGLE_SLOT_FLOW')}></ins>
@@ -147,7 +173,7 @@ const AdSlot = ({ type = 'show' }) => {
     return (
       <ins
         className='adsbygoogle'
-        style={{ display: 'block', textAlign: 'center' }}
+        style={reservedAdStyle}
         data-ad-format='autorelaxed'
         data-adtest={ADSENSE_GOOGLE_TEST ? 'on' : 'off'}
         data-ad-client={ADSENSE_GOOGLE_ID}
@@ -159,7 +185,7 @@ const AdSlot = ({ type = 'show' }) => {
   return (
     <ins
       className='adsbygoogle'
-      style={{ display: 'block' }}
+      style={reservedAdStyle}
       data-ad-client={ADSENSE_GOOGLE_ID}
       data-adtest={ADSENSE_GOOGLE_TEST ? 'on' : 'off'}
       data-ad-slot={siteConfig('ADSENSE_GOOGLE_SLOT_AUTO')}
@@ -174,31 +200,29 @@ const AdSlot = ({ type = 'show' }) => {
  * @param {*} props
  */
 const AdEmbed = () => {
+  const ADSENSE_GOOGLE_ID = siteConfig('ADSENSE_GOOGLE_ID')
+  const ADSENSE_GOOGLE_TEST = siteConfig('ADSENSE_GOOGLE_TEST')
+  const ADSENSE_GOOGLE_SLOT_AUTO = siteConfig('ADSENSE_GOOGLE_SLOT_AUTO')
   useEffect(() => {
     setTimeout(() => {
       // 找到所有 class 为 notion-text 且内容为 '<ins/>' 的 div 元素
-      const notionTextElements = document.querySelectorAll('div.notion-text')
-
+      const notionTextElements = document.querySelectorAll(
+        '#article-wrapper #notion-article div.notion-text'
+      )
       // 遍历找到的元素
       notionTextElements?.forEach(element => {
         // 检查元素的内容是否为 '<ins/>'
-        if (element.innerHTML.trim() === '&lt;ins/&gt;') {
+        if (element.textContent.trim() === '<ins/>') {
           // 创建新的 <ins> 元素
           const newInsElement = document.createElement('ins')
           newInsElement.className = 'adsbygoogle w-full py-1'
           newInsElement.style.display = 'block'
-          newInsElement.setAttribute(
-            'data-ad-client',
-            siteConfig('ADSENSE_GOOGLE_ID')
-          )
+          newInsElement.setAttribute('data-ad-client', ADSENSE_GOOGLE_ID)
           newInsElement.setAttribute(
             'data-adtest',
-            siteConfig('ADSENSE_GOOGLE_TEST') ? 'on' : 'off'
+            ADSENSE_GOOGLE_TEST ? 'on' : 'off'
           )
-          newInsElement.setAttribute(
-            'data-ad-slot',
-            siteConfig('ADSENSE_GOOGLE_SLOT_AUTO')
-          )
+          newInsElement.setAttribute('data-ad-slot', ADSENSE_GOOGLE_SLOT_AUTO)
           newInsElement.setAttribute('data-ad-format', 'auto')
           newInsElement.setAttribute('data-full-width-responsive', 'true')
 
@@ -206,8 +230,6 @@ const AdEmbed = () => {
           element?.parentNode?.replaceChild(newInsElement, element)
         }
       })
-
-      requestAd()
     }, 1000)
   }, [])
   return <></>

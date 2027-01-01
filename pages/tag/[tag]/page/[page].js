@@ -1,21 +1,17 @@
 import BLOG from '@/blog.config'
 import { siteConfig } from '@/lib/config'
-import { getGlobalData } from '@/lib/db/getSiteData'
-import { getLayoutByTheme } from '@/themes/theme'
-import { useRouter } from 'next/router'
+import { cleanPostSummaries, fetchGlobalAllData } from '@/lib/db/SiteDataApi'
+import { prunePagePropsForRoute } from '@/lib/db/pagePropsPruner'
+import { DynamicLayout } from '@/themes/theme'
 
 const Tag = props => {
-  // 根据页面路径加载不同Layout文件
-  const Layout = getLayoutByTheme({
-    theme: siteConfig('THEME'),
-    router: useRouter()
-  })
-  return <Layout {...props} />
+  const theme = siteConfig('THEME', BLOG.THEME, props.NOTION_CONFIG)
+  return <DynamicLayout theme={theme} layoutName='LayoutPostList' {...props} />
 }
 
 export async function getStaticProps({ params: { tag, page }, locale }) {
   const from = 'tag-page-props'
-  const props = await getGlobalData({ from, locale })
+  const props = await fetchGlobalAllData({ from, locale })
   // 过滤状态、标签
   props.posts = props.allPages
     ?.filter(page => page.type === 'Post' && page.status === 'Published')
@@ -29,9 +25,11 @@ export async function getStaticProps({ params: { tag, page }, locale }) {
     POSTS_PER_PAGE * page
   )
 
+  props.posts = cleanPostSummaries(props.posts)
   props.tag = tag
   props.page = page
   delete props.allPages
+  prunePagePropsForRoute(props, { route: 'tag' })
   return {
     props,
     revalidate: process.env.EXPORT
@@ -45,8 +43,12 @@ export async function getStaticProps({ params: { tag, page }, locale }) {
 }
 
 export async function getStaticPaths() {
+  const siteMode = String(process.env.NEXT_PUBLIC_SITE_MODE || '').toLowerCase()
+  if (siteMode === 'seo' || siteMode === 'starter') {
+    return { paths: [], fallback: false }
+  }
   const from = 'tag-page-static-path'
-  const { tagOptions, allPages, NOTION_CONFIG } = await getGlobalData({ from })
+  const { tagOptions, allPages, NOTION_CONFIG } = await fetchGlobalAllData({ from })
   const paths = []
   tagOptions?.forEach(tag => {
     // 过滤状态类型

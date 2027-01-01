@@ -1,20 +1,18 @@
+import { getPublicPostBlockMap } from '@/lib/utils/publicPost'
 import BLOG from '@/blog.config'
 import { getDataFromCache } from '@/lib/cache/cache_manager'
 import { siteConfig } from '@/lib/config'
-import { getGlobalData } from '@/lib/db/getSiteData'
-import { getLayoutByTheme } from '@/themes/theme'
-import { useRouter } from 'next/router'
+import { cleanPostSummary, fetchGlobalAllData } from '@/lib/db/SiteDataApi'
+import { prunePagePropsForRoute } from '@/lib/db/pagePropsPruner'
+import { DynamicLayout } from '@/themes/theme'
+import { getPageBlockCacheKey } from '@/lib/db/notion/getPostBlocks'
 
 const Index = props => {
   const { keyword } = props
-  // 根据页面路径加载不同Layout文件
-  const Layout = getLayoutByTheme({
-    theme: siteConfig('THEME'),
-    router: useRouter()
-  })
   props = { ...props, currentSearch: keyword }
 
-  return <Layout {...props} />
+  const theme = siteConfig('THEME', BLOG.THEME, props.NOTION_CONFIG)
+  return <DynamicLayout theme={theme} layoutName='LayoutSearch' {...props} />
 }
 
 /**
@@ -23,7 +21,7 @@ const Index = props => {
  * @returns
  */
 export async function getStaticProps({ params: { keyword, page }, locale }) {
-  const props = await getGlobalData({
+  const props = await fetchGlobalAllData({
     from: 'search-props',
     pageType: ['Post'],
     locale
@@ -40,9 +38,17 @@ export async function getStaticProps({ params: { keyword, page }, locale }) {
     POSTS_PER_PAGE * (page - 1),
     POSTS_PER_PAGE * page
   )
+  props.posts = (props.posts || []).map(post => {
+    const cleaned = cleanPostSummary(post)
+    if (!cleaned?.password && Array.isArray(post?.results)) {
+      cleaned.results = post.results
+    }
+    return cleaned
+  })
   props.keyword = keyword
   props.page = page
   delete props.allPages
+  prunePagePropsForRoute(props, { route: 'search' })
   return {
     props,
     revalidate: process.env.EXPORT
@@ -55,9 +61,9 @@ export async function getStaticProps({ params: { keyword, page }, locale }) {
   }
 }
 
-export async function getStaticPaths() {
+export function getStaticPaths() {
   return {
-    paths: [{ params: { keyword: BLOG.TITLE, page: '1' } }],
+    paths: [{ params: { keyword: 'NotionNext', page: '1' } }],
     fallback: true
   }
 }
@@ -118,8 +124,8 @@ async function filterByMemCache(allPosts, keyword) {
     keyword = keyword.trim()
   }
   for (const post of allPosts) {
-    const cacheKey = 'page_block_' + post.id
-    const page = await getDataFromCache(cacheKey, true)
+    const cacheKey = getPageBlockCacheKey(post.id, post.lastEditedDate)
+    const page = getPublicPostBlockMap(post, await getDataFromCache(cacheKey, true), allPosts)
     const tagContent =
       post?.tags && Array.isArray(post?.tags) ? post?.tags.join(' ') : ''
     const categoryContent =
@@ -140,7 +146,7 @@ async function filterByMemCache(allPosts, keyword) {
     // console.log('全文搜索缓存', cacheKey, page != null)
     post.results = []
     let hitCount = 0
-    for (const i in indexContent) {
+    for (const i of indexContent) {
       const c = indexContent[i]
       if (!c) {
         continue

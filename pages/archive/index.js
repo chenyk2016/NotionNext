@@ -1,19 +1,18 @@
 import BLOG from '@/blog.config'
 import { siteConfig } from '@/lib/config'
-import { getGlobalData } from '@/lib/db/getSiteData'
+import { cleanPostSummaries, fetchGlobalAllData } from '@/lib/db/SiteDataApi'
+import { prunePagePropsForRoute } from '@/lib/db/pagePropsPruner'
 import { isBrowser } from '@/lib/utils'
 import { formatDateFmt } from '@/lib/utils/formatDate'
-import { getLayoutByTheme } from '@/themes/theme'
-import { useRouter } from 'next/router'
+import { DynamicLayout } from '@/themes/theme'
 import { useEffect } from 'react'
 
+/**
+ * 归档首页
+ * @param {*} props
+ * @returns
+ */
 const ArchiveIndex = props => {
-  // 根据页面路径加载不同Layout文件
-  const Layout = getLayoutByTheme({
-    theme: siteConfig('THEME'),
-    router: useRouter()
-  })
-
   useEffect(() => {
     if (isBrowser) {
       const anchor = window.location.hash
@@ -28,20 +27,34 @@ const ArchiveIndex = props => {
     }
   }, [])
 
-  return <Layout {...props} />
+  const theme = siteConfig('THEME', BLOG.THEME, props.NOTION_CONFIG)
+  return <DynamicLayout theme={theme} layoutName='LayoutArchive' {...props} />
 }
 
 export async function getStaticProps({ locale }) {
-  const props = await getGlobalData({ from: 'archive-index', locale })
-  // 处理分页
-  props.posts = props.allPages?.filter(
-    page => page.type === 'Post' && page.status === 'Published'
+  const props = await fetchGlobalAllData({ from: 'archive-index', locale })
+  const activeTheme = String(
+    siteConfig('THEME', BLOG.THEME, props.NOTION_CONFIG) || ''
   )
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+  const envThemeSwitch = process.env.NEXT_PUBLIC_THEME_SWITCH
+  const themeSwitchVal =
+    envThemeSwitch !== undefined && envThemeSwitch !== null && envThemeSwitch !== ''
+      ? envThemeSwitch
+      : (props?.NOTION_CONFIG?.THEME_SWITCH ?? BLOG.THEME_SWITCH ?? false)
+  const themeSwitchEnabled =
+    (themeSwitchVal === true || themeSwitchVal === 'true') &&
+    !process.env.NEXT_PUBLIC_SITE_MODE
+
+  const allPublishedPosts =
+    props.allPages?.filter(
+      page => page.type === 'Post' && page.status === 'Published'
+    ) || []
   delete props.allPages
 
-  const postsSortByDate = Object.create(props.posts)
-
-  postsSortByDate.sort((a, b) => {
+  const postsSortByDate = [...allPublishedPosts].sort((a, b) => {
     return b?.publishDate - a?.publishDate
   })
 
@@ -56,8 +69,21 @@ export async function getStaticProps({ locale }) {
     }
   })
 
+  Object.keys(archivePosts).forEach(date => {
+    archivePosts[date] = cleanPostSummaries(archivePosts[date])
+  })
+
   props.archivePosts = archivePosts
-  delete props.allPages
+  // claude / typography / starter / proxio 的 LayoutArchive 读取 props.posts；其余主题只消费 archivePosts
+  if (
+    themeSwitchEnabled ||
+    ['claude', 'typography', 'starter', 'proxio'].includes(activeTheme)
+  ) {
+    props.posts = cleanPostSummaries(allPublishedPosts)
+  } else {
+    delete props.posts
+  }
+  prunePagePropsForRoute(props, { route: 'archive' })
 
   return {
     props,
